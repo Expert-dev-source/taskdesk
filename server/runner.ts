@@ -28,6 +28,7 @@ import { isManagerTask, managerTurnEnded } from './inboxmanager.ts';
 import { combinePicks, earlyCheckDue, earlyPrompt, earlySystem, judgeModel, parseEarly, parsePickIn, pickText, routeCalls, routeModeOf, routePrompt, routeSystemFor, runModelOf, sessionOptions, upgradeReason, upText } from './modelroute.ts';
 import { logRoute } from './routelog.ts';
 import { afterRun, doneBackToWorkflows, gateDecision, gateFailure, isFailedEnd, isQuietEnd, jobConnectors, quietLineToHide, limitServers, quietNote, runGate, statePath, legacyStatePath, workflowEnd } from './schedgate.ts';
+import { freshCardRuns, takeFreshCard, withFreshCard } from './freshcards.ts';
 import { jobLast } from './worklist.ts';
 import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { isAgentCommand, shownCommands, type SessionCommand } from '../web/slash.ts';
@@ -1447,9 +1448,11 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
   }
   // An answer to a card a fresh scheduled run put up goes on in that run's session (it knows the card; the task's
   // own session may be long and cold). Read before markAnswered closes the card.
-  const cards = getTask(task.id)?.freshCards ?? null;
-  const target = cards && (by === 'person' || askId) ? (askId ? openAsks(task.id).find((a) => a.id === askId) : openAsks(task.id).at(-1)) : undefined;
-  const resumeCard = !!cards && !!target?.freshSession && target.freshSession === cards.sessionId;
+  const cardRuns = freshCardRuns(getTask(task.id)?.freshCards);
+  const target = cardRuns.length && (by === 'person' || askId) ? (askId ? openAsks(task.id).find((a) => a.id === askId) : openAsks(task.id).at(-1)) : undefined;
+  // The run that asked this card, by its session: another job's open card keeps its own entry and routing.
+  const cards = target?.freshSession ? cardRuns.find((r) => r.sessionId === target.freshSession) ?? null : null;
+  const resumeCard = !!cards;
   // An answer: from the person, or the last command of a card (a system message with the card's id).
   // A slash command of the session (web/slash.ts) goes alone: no card answered, no notes after it (kept ones wait).
   const command = !task.incognito && fromPerson && !explain && isAgentCommand(text, task.commands);
@@ -1471,7 +1474,10 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
   const removed = !!task.provider && provider.id !== task.provider;
   // Fresh scheduled runs (WorkflowJob.fresh): the run and its own follow-ups go on in the run's session. The person
   // (or an answer to a card) goes to the task's own session, which first hears what the fresh runs did.
-  if (resumeCard) updateTask(task.id, { freshRun: cards, freshCards: null });
+  if (resumeCard) {
+    const openSessions = new Set(openAsks(task.id).map((a) => a.freshSession).filter((x): x is string => !!x));
+    updateTask(task.id, { freshRun: cards, freshCards: takeFreshCard(getTask(task.id)?.freshCards, cards!.sessionId!, openSessions).rest });
+  }
   const fr = getTask(task.id)?.freshRun ?? null;
   const fresh = !!fr && ((by !== 'person' && !askId) || resumeCard);
   if (fr && !fresh) updateTask(task.id, { freshRun: null });
@@ -3540,9 +3546,10 @@ async function afterTurn(taskId: string, run: Run) {
   // A fresh run that ended (quiet, with a card, done, an error): the task's next turn is its own session again.
   const fr = getTask(taskId)?.freshRun;
   if (run.fresh && !run.keepFresh && !running.has(taskId) && fr) {
-    // Its card still waits: the answer goes on in this session.
-    const card = fr.sessionId && openAsks(taskId).some((a) => a.freshSession === fr.sessionId);
-    updateTask(taskId, { freshRun: null, ...(card ? { freshCards: fr } : {}) });
+    // Its card still waits: the answer goes on in this session. Other jobs' open cards keep their entries;
+    // entries whose card closed drop out (freshcards.ts).
+    const openSessions = new Set(openAsks(taskId).map((a) => a.freshSession).filter((x): x is string => !!x));
+    updateTask(taskId, { freshRun: null, freshCards: withFreshCard(getTask(taskId)?.freshCards, fr, openSessions) });
   }  // Taken over with its Bot while it worked (handover.ts): it moves to the new owner now.
   afterTurnHandover(taskId);
 }

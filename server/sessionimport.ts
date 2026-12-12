@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { listSessions, showSession, type Engine, type SessionFull, type SessionMeta } from '../kit/lib/sessions.mjs';
 import { kitJson } from './kit.ts';
+import { freshCardRuns } from './freshcards.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { personHome } from './authz.ts';
 import { macStatus, runOnMac } from './macchannel.ts';
@@ -40,6 +41,7 @@ function taken(): Set<string> {
   for (const t of listTasks()) {
     if (t.sessionId) ids.add(t.sessionId);
     if (t.freshRun?.sessionId) ids.add(t.freshRun.sessionId);
+    for (const r of freshCardRuns(t.freshCards)) ids.add(r.sessionId!);
     if (t.imported?.id) ids.add(t.imported.id);
   }
   return ids;

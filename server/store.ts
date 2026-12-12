@@ -170,8 +170,9 @@ export type Task = {
   work?: WorkItem[];
   /** A fresh scheduled run in progress (its own session), see FreshRun. */
   freshRun?: FreshRun | null;
-  /** The last fresh run that ended with a card still open: an answer to that card goes on in its session. */
-  freshCards?: FreshRun | null;
+  /** Fresh runs that ended with a card still open, one per session (freshcards.ts): an answer to a card goes
+   *  on in the session that asked it. Several jobs' cards can wait at once; old saved state holds one run. */
+  freshCards?: FreshRun | FreshRun[] | null;
   /** Fresh runs happened since the task's own session last ran: its next turn gets what they did (since this time). */
   freshSince?: number | null;
   /** A card waits for the person (a question, a Mac command): the task shows in Needs input, also while its agent still
